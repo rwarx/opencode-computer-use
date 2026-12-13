@@ -62,9 +62,11 @@ def _resolve_capture_monitor(monitor) -> tuple[list, bool]:
 
 def _clamp_to_policy(vx: int, vy: int):
     """Single-monitor lock: clamp + report. Returns (vx, vy, note)."""
-    if not Settings.single_monitor_mode():
-        return vx, vy, ""
     mons = list_monitors()
+    if not Settings.single_monitor_mode():
+        if monitor_at_point(mons, vx, vy) is None:
+            raise ValueError(f"point ({vx},{vy}) is outside the available monitors")
+        return vx, vy, ""
     locked = get_monitor(mons, Settings.locked_monitor())
     cx, cy, clamped = enforce_single_monitor(vx, vy, locked)
     note = (f" [clamped to locked monitor {locked.id} ({cx},{cy})]"
@@ -74,15 +76,18 @@ def _clamp_to_policy(vx: int, vy: int):
     return cx, cy, note
 
 
-def _parse_region(region) -> tuple[int, int, int, int] | None:
+def _parse_region(region, monitor=None) -> tuple[int, int, int, int] | None:
     if region is None:
         return None
     if isinstance(region, dict):
-        return (int(region["x"]), int(region["y"]),
-                int(region["w"]), int(region["h"]))
-    if isinstance(region, (list, tuple)) and len(region) == 4:
-        return (int(region[0]), int(region[1]), int(region[2]), int(region[3]))
-    raise ValueError("region must be {x,y,w,h} or [x,y,w,h] in monitor-local pixels")
+        parsed = (int(region["x"]), int(region["y"]),
+                  int(region["w"]), int(region["h"]))
+    elif isinstance(region, (list, tuple)) and len(region) == 4:
+        parsed = tuple(int(value) for value in region)
+    else:
+        raise ValueError("region must be {x,y,w,h} or [x,y,w,h] in monitor-local pixels")
+    _cap.validate_region(parsed, monitor)
+    return parsed
 
 
 def _shot_text(cap: CaptureResult) -> str:
@@ -90,13 +95,13 @@ def _shot_text(cap: CaptureResult) -> str:
         where = (f"monitor={cap.monitor.id} origin=({cap.monitor.x},{cap.monitor.y}) "
                  f"native={cap.monitor.width}x{cap.monitor.height}")
     else:
-        where = "monitors=all (virtual desktop stitch)"
+        where = f"monitors=all origin=({cap.origin[0]},{cap.origin[1]}) (virtual desktop stitch)"
+    offset = cap.region[:2] if cap.region else (0, 0)
     if cap.region:
         where += f" region={cap.region}"
-    return (f"Screenshot: {cap.width}x{cap.height} (scale={cap.scale:.3f}, "
-            f"model coords x scale = native; divide by {cap.scale:.3f}). {where}. "
-            f"To click what you see at model pixel (mx,my): "
-            f"native=(mx/{cap.scale:.3f}, my/{cap.scale:.3f}) + origin.")
+    return (f"Screenshot: {cap.width}x{cap.height} (scale={cap.scale:.8f}). {where}. "
+            f"To click what you see at model pixel (mx,my): virtual-desktop pixels = "
+            f"(mx/{cap.scale:.8f}, my/{cap.scale:.8f}) + origin + region offset {offset}.")
 
 
 def _img(cap: CaptureResult) -> ImageContent:
@@ -135,11 +140,13 @@ def computer_screenshot(monitor: int | str = 0, region: dict | list | None = Non
     Returns text context + PNG image. Model coords map to native via /scale.
     FAST LOOP: scale=0.5 + jpeg=true is ~6x faster and ~25x smaller."""
     mons, is_all = _resolve_capture_monitor(monitor)
-    rg = _parse_region(region)
+    if is_all and region is not None:
+        raise ValueError("region requires a single monitor, not monitor='all'")
+    rg = _parse_region(region, mons[0])
     if is_all:
-        cap = _cap.capture_all(mons, scale=scale or 1.0, jpeg=jpeg)
+        cap = _cap.capture_all(mons, scale=scale, jpeg=jpeg)
     else:
-        cap = _cap.capture_monitor(mons[0], scale=scale or 1.0, region=rg, jpeg=jpeg)
+        cap = _cap.capture_monitor(mons[0], scale=scale, region=rg, jpeg=jpeg)
     log.info(f"Screenshot monitor={monitor} {cap.width}x{cap.height}")
     return [TextContent(type="text",
                         text=f"{_shot_text(cap)}\n{_active_ctx()}\n{_cursor_ctx()}"),
@@ -221,8 +228,7 @@ def computer_mouse_down(button: str = "left") -> str:
 @server.tool()
 @safe
 def computer_mouse_up(button: str = "left") -> str:
-    """Release a held mouse button."""
-    _safety.check_input_allowed("mouse")
+    """Release a held mouse button, including during emergency stop."""
     _mouse.button_up(button)
     return f"Mouse {button} up."
 
@@ -338,8 +344,7 @@ def computer_key_down(key: str) -> str:
 @server.tool()
 @safe
 def computer_key_up(key: str) -> str:
-    """Release a held key."""
-    _safety.check_input_allowed("keyboard")
+    """Release a held key, including during emergency stop."""
     _kbd.key_up(key)
     return f"Key {key.upper()} up."
 
@@ -403,8 +408,8 @@ def computer_restore_window(target: str | int) -> str:
 
 def _capture_for_ocr(monitor, scale: float) -> tuple[CaptureResult, object]:
     mons, is_all = _resolve_capture_monitor(monitor)
-    cap = (_cap.capture_all(mons, scale=scale or 1.0)
-           if is_all else _cap.capture_monitor(mons[0], scale=scale or 1.0))
+    cap = (_cap.capture_all(mons, scale=scale)
+           if is_all else _cap.capture_monitor(mons[0], scale=scale))
     return cap, mons[0] if not is_all else None
 
 
@@ -415,8 +420,8 @@ def computer_ocr(monitor: int | str = 0, scale: float = 1.0) -> str:
     import json
     from . import ocr as _ocr
     mons, is_all = _resolve_capture_monitor(monitor)
-    cap = (_cap.capture_all(mons, scale=scale or 1.0)
-           if is_all else _cap.capture_monitor(mons[0], scale=scale or 1.0))
+    cap = (_cap.capture_all(mons, scale=scale)
+           if is_all else _cap.capture_monitor(mons[0], scale=scale))
     items = _ocr.ocr_image(cap.png)
     # ocr returns image-px; convert to virtual-desktop px.
     ox, oy = 0, 0
@@ -441,8 +446,8 @@ def computer_find_text(text: str, monitor: int | str = 0, scale: float = 1.0) ->
     import json
     from . import ocr as _ocr
     mons, is_all = _resolve_capture_monitor(monitor)
-    cap = (_cap.capture_all(mons, scale=scale or 1.0)
-           if is_all else _cap.capture_monitor(mons[0], scale=scale or 1.0))
+    cap = (_cap.capture_all(mons, scale=scale)
+           if is_all else _cap.capture_monitor(mons[0], scale=scale))
     hit = _ocr.find_text(cap.png, text)
     if not hit:
         return json.dumps({"found": False, "text": text})
@@ -486,10 +491,14 @@ def computer_screenshot_annotated(monitor: int | str = 0, hwnd: int | None = Non
         log.debug(f"marks collected in {_t.perf_counter()-_t0:.1f}s")
     except Exception as e:  # noqa: BLE001
         return [TextContent(type="text",
-                            text=f"UIA unavailable ({e}); use computer_screenshot. "
-                                 f"{_shot_text(cap)}")]
+                            text=f"UIA unavailable ({e}); returning plain screenshot. "
+                                 f"{_shot_text(cap)}"), _img(cap)]
     png, out_scale, model_marks = _ann.annotate_capture(cap, marks)
     import base64
+    from PIL import Image as _Image
+    import io as _io
+    with _Image.open(_io.BytesIO(png)) as _annotated:
+        model_width, model_height = _annotated.size
     visible = [m for m in model_marks if m["mx"] >= 0]
     table = "\n".join(
         f"#{m['id']} {m['control_type']} {m['name']!r:.50} at ({m['mx']},{m['my']})"
@@ -497,10 +506,10 @@ def computer_screenshot_annotated(monitor: int | str = 0, hwnd: int | None = Non
     log.info(f"Screenshot annotated monitor={monitor} marks={len(visible)}")
     return [TextContent(type="text",
                         text=f"Annotated screenshot: {len(visible)} marks "
-                             f"(model {int(cap.width*out_scale)}x"
-                             f"{int(cap.height*out_scale)}, scale={out_scale:.3f}). "
+                             f"(model {model_width}x{model_height}, scale={out_scale:.8f}). "
                              f"To click #N: use its (mx,my) as model coords "
-                             f"(native = mx/{out_scale:.3f} + origin).\n"
+                             f"(virtual-desktop = (mx,my)/{out_scale:.8f} + "
+                             f"origin={getattr(cap, 'origin', (mons[0].x, mons[0].y))}).\n"
                              f"{table}\n{_active_ctx()}"),
             ImageContent(type="image", data=base64.b64encode(png).decode(),
                          mimeType="image/png")]
@@ -515,7 +524,7 @@ def computer_click_text(text: str, monitor: int | str = 0, button: str = "left",
     from . import ocr as _ocr
     _safety.check_input_allowed("mouse")
     mons, is_all = _resolve_capture_monitor(monitor)
-    cap = (_cap.capture_all(mons, scale=scale or 1.0)
+    cap = (_cap.capture_all(mons, scale=1.0)
            if is_all else _cap.capture_monitor(mons[0], scale=1.0))
     # NOTE: capture at full scale for OCR precision.
     hit = _ocr.find_text(cap.png, text)
@@ -687,7 +696,8 @@ def computer_batch(actions: list[dict], screenshot_after: bool = True,
             elif t == "scroll":
                 _safety.check_input_allowed("mouse")
                 x, y, _ = _clamp_to_policy(int(a.get("x", 0)), int(a.get("y", 0)))
-                _mouse.scroll_at(x, y, int(a.get("clicks", 3))); results.append({"i": i, "ok": True})
+                _mouse.scroll_at(x, y, int(a.get("clicks", 3)), bool(a.get("horizontal", False)))
+                results.append({"i": i, "ok": True})
             elif t == "type":
                 _safety.check_input_allowed("keyboard")
                 r = _safety.check_text_risk(a.get("text", ""))

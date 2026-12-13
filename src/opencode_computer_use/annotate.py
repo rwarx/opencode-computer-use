@@ -91,7 +91,8 @@ def annotate_capture(cap, marks: list[dict], max_width: int = 1280):
     Returns (png, out_scale, marks_in_model_px with mx/my)."""
     from .capture import _RESAMPLE
     img = Image.open(io.BytesIO(cap.png)).convert("RGB")
-    ox, oy = (cap.monitor.x, cap.monitor.y) if cap.monitor is not None else (0, 0)
+    ox, oy = ((cap.monitor.x, cap.monitor.y) if cap.monitor is not None
+              else getattr(cap, "origin", (0, 0)))
     rx, ry = (cap.region[0], cap.region[1]) if cap.region else (0, 0)
     badges = []
     for m in marks:

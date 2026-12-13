@@ -5,22 +5,28 @@ no window focus changes. Safe for CI on a Windows runner with a desktop.
 Runtime ~30 s (screenshots dominate).
 """
 import json
+import os
 import subprocess
 import sys
 import threading
+from pathlib import Path
 
 import pytest
 
-CWD = r"C:\Users\NoName\Desktop\opencode-mcp"
+CWD = Path(__file__).resolve().parents[1]
 
 
 class MCPClient:
     def __init__(self):
+        env = os.environ.copy()
+        env.update(PYTHONPATH=str(CWD / "src"), COMPUTER_USE_AUTONOMOUS="0",
+                   COMPUTER_USE_SINGLE_MONITOR="0", COMPUTER_USE_ALLOW_MOUSE="1",
+                   COMPUTER_USE_ALLOW_KEYBOARD="1", COMPUTER_USE_ALLOW_WINDOW="1")
         self.p = subprocess.Popen(
             [sys.executable, "-u", "-m", "opencode_computer_use"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-            stderr=subprocess.DEVNULL,
-            cwd=CWD, text=True, bufsize=1, encoding="utf-8")
+            stderr=None,
+            cwd=CWD, env=env, text=True, bufsize=1, encoding="utf-8")
         self._id = 0
 
     def send(self, obj):
@@ -51,26 +57,29 @@ class MCPClient:
         return r["result"]["content"]
 
     def close(self):
-        try:
+        if self.p.poll() is None:
             self.p.kill()
-        except Exception:
-            pass
+        self.p.wait(timeout=10)
+        self.p.stdin.close()
+        self.p.stdout.close()
 
 
 @pytest.fixture(scope="module")
 def client():
     c = MCPClient()
-    c.send({"jsonrpc": "2.0", "id": 0, "method": "initialize",
-            "params": {"protocolVersion": "2024-11-05", "capabilities": {},
-                       "clientInfo": {"name": "pytest", "version": "1"}}})
-    r = c.read()
-    assert "result" in r
-    c.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-    c.send({"jsonrpc": "2.0", "id": -1, "method": "tools/list", "params": {}})
-    tools = c.read()["result"]["tools"]
-    assert len(tools) == 36, [t["name"] for t in tools]
-    yield c
-    c.close()
+    try:
+        c.send({"jsonrpc": "2.0", "id": 0, "method": "initialize",
+                "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                           "clientInfo": {"name": "pytest", "version": "1"}}})
+        r = c.read()
+        assert "result" in r
+        c.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+        c.send({"jsonrpc": "2.0", "id": -1, "method": "tools/list", "params": {}})
+        tools = c.read()["result"]["tools"]
+        assert len(tools) == 36, [t["name"] for t in tools]
+        yield c
+    finally:
+        c.close()
 
 
 def _text(content):
@@ -94,7 +103,7 @@ def test_mouse_position_schema(client):
 
 
 def test_screenshot_png_and_jpeg_mime(client):
-    content = client.call("computer_screenshot", {"monitor": 1, "scale": 0.25})
+    content = client.call("computer_screenshot", {"monitor": 0, "scale": 0.25})
     kinds = {c["type"] for c in content}
     assert {"text", "image"} <= kinds
     img = next(c for c in content if c["type"] == "image")
@@ -104,7 +113,7 @@ def test_screenshot_png_and_jpeg_mime(client):
     assert raw[:8] == b"\x89PNG\r\n\x1a\n"
 
     content = client.call("computer_screenshot",
-                          {"monitor": 1, "scale": 0.25, "jpeg": True})
+                          {"monitor": 0, "scale": 0.25, "jpeg": True})
     img = next(c for c in content if c["type"] == "image")
     assert img["mimeType"] == "image/jpeg", img["mimeType"]
     raw = base64.b64decode(img["data"])
@@ -114,7 +123,7 @@ def test_screenshot_png_and_jpeg_mime(client):
 def test_screenshot_fast_loop_budget(client):
     import time
     t0 = time.perf_counter()
-    client.call("computer_screenshot", {"monitor": 1, "scale": 0.5, "jpeg": True})
+    client.call("computer_screenshot", {"monitor": 0, "scale": 0.5, "jpeg": True})
     dt = time.perf_counter() - t0
     print(f"\nfast screenshot roundtrip: {dt*1000:.0f} ms")
     assert dt < 10.0
@@ -155,11 +164,11 @@ def test_safe_mode_refuses_risky_type(client):
 def test_annotated_screenshot(client):
     import base64
     content = client.call("computer_screenshot_annotated",
-                          {"monitor": 1, "max_marks": 15})
+                          {"monitor": 0, "max_marks": 15})
     kinds = {c["type"] for c in content}
     assert {"text", "image"} <= kinds
     txt = _text(content)
-    assert "marks" in txt
+    assert "marks" in txt or "returning plain screenshot" in txt
     img = next(c for c in content if c["type"] == "image")
     raw = base64.b64decode(img["data"])
     assert raw[:8] == b"\x89PNG\r\n\x1a\n"

@@ -1,5 +1,24 @@
 # Changelog
 
+## Unreleased — bug fixes
+
+- Fix OCR text clicks with `monitor="all"` and screenshot coordinate guidance
+  for regions and negative virtual-desktop origins.
+- Correct annotated screenshot origins, output dimensions, and plain-image
+  fallback when UI Automation is unavailable.
+- Reject invalid capture scales, non-positive or out-of-monitor regions,
+  and input coordinates outside available monitors.
+- Cancel ongoing keyboard/mouse gestures on emergency stop, release input
+  held by the server on stop or errors, and permit release commands while stopped.
+- Fix pointer-sized WinAPI declarations for clipboard memory and window/process
+  handles; validate clipboard failures before copying or pasting.
+- Fix UIA Invoke interface casting, foreground-window defaults, and target
+  validation, including single-monitor policy enforcement before invocation.
+- Preserve horizontal scrolling in batch actions.
+- Make protocol tests portable and desktop tests explicitly opt-in; keep
+  manual Notepad files in unique temporary directories with process cleanup.
+- Add mocked regression tests; no new MCP tools or capabilities.
+
 ## 0.1.2 — 2026-10-08
 
 - New: `computer_screenshot_annotated` (set-of-marks) — numbered badges on

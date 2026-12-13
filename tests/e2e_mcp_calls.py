@@ -1,9 +1,6 @@
-import json, subprocess
+import json
 
-p = subprocess.Popen(
-    ["python", "-m", "opencode_computer_use"],
-    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    cwd=r"C:\Users\NoName\Desktop\opencode-mcp", text=True, bufsize=1, encoding='utf-8')
+from _e2e_support import mcp_server
 
 
 def send(obj):
@@ -26,21 +23,21 @@ def call(i, name, args):
     return r
 
 
-send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-      "params": {"protocolVersion": "2024-11-05", "capabilities": {},
-                 "clientInfo": {"name": "t", "version": "1"}}})
-p.stdout.readline()
-send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-call(2, "computer_list_monitors", {})
-call(3, "computer_mouse_position", {})
-call(4, "computer_screenshot", {"monitor": 1, "scale": 0.5})
-call(5, "computer_type", {"text": "shutdown computer now buy now",
-                          "screenshot_after": False})
-call(6, "computer_emergency_stop", {"reason": "test"})
-call(7, "computer_mouse_move", {"x": 100, "y": 100})
-call(8, "computer_emergency_stop", {"reset": True})
-call(9, "computer_mouse_move", {"x": 100, "y": 100})
-call(10, "computer_batch",
-     {"actions": [{"type": "wait", "seconds": 0.2}], "screenshot_after": False})
-p.kill()
+with mcp_server() as p:
+    send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+          "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                     "clientInfo": {"name": "t", "version": "1"}}})
+    p.stdout.readline()
+    send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    call(2, "computer_list_monitors", {})
+    call(3, "computer_mouse_position", {})
+    call(4, "computer_screenshot", {"monitor": 1, "scale": 0.5})
+    call(5, "computer_type", {"text": "shutdown computer now buy now",
+                              "screenshot_after": False})
+    call(6, "computer_emergency_stop", {"reason": "test"})
+    call(7, "computer_mouse_move", {"x": 100, "y": 100})
+    call(8, "computer_emergency_stop", {"reset": True})
+    call(9, "computer_mouse_move", {"x": 100, "y": 100})
+    call(10, "computer_batch",
+         {"actions": [{"type": "wait", "seconds": 0.2}], "screenshot_after": False})
 print("E2E MCP CALLS DONE")

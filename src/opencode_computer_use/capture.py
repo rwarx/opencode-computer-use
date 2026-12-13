@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import base64
 import io
+import math
 
 import mss
 from PIL import Image
@@ -25,6 +26,7 @@ class CaptureResult:
         self.scale = scale  # out/native; model divides by scale via model_to_screenshot
         self.monitor = monitor
         self.region = region
+        self.origin = ((monitor.x, monitor.y) if monitor is not None else (0, 0))
         self.mime = mime
 
     def b64(self) -> str:
@@ -36,6 +38,8 @@ _RESAMPLE = {"bilinear": Image.BILINEAR, "bicubic": Image.BICUBIC,
 
 
 def _to_png(img: Image.Image, scale: float, max_width: int, jpeg: bool = False):
+    if not math.isfinite(scale) or not 0 < scale <= 1:
+        raise ValueError("scale must be finite and in (0, 1]")
     native_w, native_h = img.size
     target_w = min(native_w, max_width)
     eff_scale = target_w / native_w if native_w else 1.0
@@ -56,10 +60,21 @@ def _to_png(img: Image.Image, scale: float, max_width: int, jpeg: bool = False):
     return buf.getvalue(), s, img.size[0], img.size[1], "image/png"
 
 
+def validate_region(region: tuple[int, int, int, int], monitor: MonitorInfo | None = None) -> None:
+    """Validate a region in monitor-local pixels when a monitor is specified."""
+    x, y, width, height = region
+    if width <= 0 or height <= 0:
+        raise ValueError("region width and height must be positive")
+    if monitor is not None and (x < 0 or y < 0 or x + width > monitor.width or y + height > monitor.height):
+        raise ValueError("region must be fully inside the selected monitor bounds")
+
+
 def capture_monitor(monitor: MonitorInfo, scale: float = 1.0,
                     region: tuple[int, int, int, int] | None = None,
                     jpeg: bool = False) -> CaptureResult:
     """region = (x, y, w, h) in monitor-local coords."""
+    if region is not None:
+        validate_region(region, monitor)
     with mss.mss() as sct:
         if region is not None:
             rx, ry, rw, rh = region
@@ -86,7 +101,9 @@ def capture_all(monitors: list[MonitorInfo], scale: float = 1.0,
                          "width": max_r - min_x, "height": max_b - min_y})
         img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
     png, eff, w, h, mime = _to_png(img, scale, Settings.max_screenshot_width(), jpeg)
-    return CaptureResult(png, w, h, eff, None, None, mime)
+    result = CaptureResult(png, w, h, eff, None, None, mime)
+    result.origin = (min_x, min_y)
+    return result
 
 
 def capture_window_rect(vrect: tuple[int, int, int, int], scale: float = 1.0) -> CaptureResult:
@@ -95,4 +112,6 @@ def capture_window_rect(vrect: tuple[int, int, int, int], scale: float = 1.0) ->
         shot = sct.grab({"left": x, "top": y, "width": w, "height": h})
         img = Image.frombytes("RGB", shot.size, shot.bgra, "raw", "BGRX")
     png, eff, ow, oh, mime = _to_png(img, scale, Settings.max_screenshot_width())
-    return CaptureResult(png, ow, oh, eff, None, (x, y, w, h), mime)
+    result = CaptureResult(png, ow, oh, eff, None, None, mime)
+    result.origin = (x, y)
+    return result

@@ -9,12 +9,50 @@
 """
 from __future__ import annotations
 
+import math
 import re
 import threading
+from functools import wraps
+from importlib import import_module
 
 from .config import Settings, log
 
 _stop = threading.Event()
+dispatch_lock = threading.RLock()
+
+
+def wait(delay: float, kind: str) -> None:
+    """Wait without hiding a stop request, then re-check input policy."""
+    if delay < 0 or not math.isfinite(delay):
+        raise ValueError("delay must be finite and non-negative")
+    check_input_allowed(kind)
+    _stop.wait(delay)
+    check_input_allowed(kind)
+
+
+def input_action(kind: str):
+    """Serialize complete gestures; release server-held input if one fails."""
+    def decorate(func):
+        @wraps(func)
+        def wrapped(*args, **kwargs):
+            with dispatch_lock:
+                completed = False
+                try:
+                    result = func(*args, **kwargs)
+                    completed = True
+                    return result
+                finally:
+                    if not completed:
+                        _best_effort_release(f"{__package__}.{kind}")
+        return wrapped
+    return decorate
+
+
+def _best_effort_release(module_name: str) -> None:
+    try:
+        import_module(module_name).release_all()
+    except Exception as exc:
+        log.warning(f"Emergency input cleanup failed for {module_name}: {exc}")
 
 RISKY_PATTERNS = [
     # NOTE: no trailing \b — alternatives ending in non-word chars
@@ -32,14 +70,19 @@ RISKY_KEYS = {
 
 
 def emergency_stop(reason: str = "user request") -> dict:
+    # Signal before acquiring the lock: an active gesture wakes and unwinds.
     _stop.set()
+    with dispatch_lock:
+        for kind in ("keyboard", "mouse"):
+            _best_effort_release(f"{__package__}.{kind}")
     log.warning(f"EMERGENCY STOP engaged: {reason}")
     return {"stopped": True, "reason": reason,
             "message": "Mouse+keyboard disabled. Restart server or call computer_emergency_stop(reset=true)."}
 
 
 def reset_stop() -> dict:
-    _stop.clear()
+    with dispatch_lock:
+        _stop.clear()
     log.warning("Emergency stop CLEARED — input re-enabled")
     return {"stopped": False, "message": "Input re-enabled."}
 

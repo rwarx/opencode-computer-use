@@ -16,8 +16,25 @@ SW_SHOW = 5
 
 WNDENUMPROC = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
 
-user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
-user32.GetClassNameW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+# Explicit handle signatures prevent truncation on 64-bit Windows.
+for _fn, _args, _result in (
+    (user32.GetForegroundWindow, [], wintypes.HWND),
+    (user32.GetWindowTextW, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int),
+    (user32.GetClassNameW, [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int], ctypes.c_int),
+    (user32.GetWindowThreadProcessId, [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)], wintypes.DWORD),
+    (user32.GetWindowRect, [wintypes.HWND, ctypes.POINTER(wintypes.RECT)], wintypes.BOOL),
+    (user32.IsWindow, [wintypes.HWND], wintypes.BOOL),
+    (user32.IsWindowVisible, [wintypes.HWND], wintypes.BOOL),
+    (user32.SetForegroundWindow, [wintypes.HWND], wintypes.BOOL),
+    (user32.ShowWindow, [wintypes.HWND, ctypes.c_int], wintypes.BOOL),
+    (user32.EnumWindows, [WNDENUMPROC, wintypes.LPARAM], wintypes.BOOL),
+    (kernel32.OpenProcess, [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD], wintypes.HANDLE),
+    (kernel32.QueryFullProcessImageNameW,
+     [wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR, ctypes.POINTER(wintypes.DWORD)], wintypes.BOOL),
+    (kernel32.CloseHandle, [wintypes.HANDLE], wintypes.BOOL),
+):
+    _fn.argtypes = _args
+    _fn.restype = _result
 
 
 def _title(hwnd: int) -> str:

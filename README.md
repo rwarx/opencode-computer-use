@@ -187,11 +187,14 @@ python tests/e2e_notepad.py     # full Notepad save-to-Desktop acceptance loop
 python tests/e2e_cyrillic.py    # byte-exact Cyrillic roundtrip
 ```
 
-`python -m pytest tests/ -q` runs the automated suite (29 tests, ~2 s):
-coordinate math, safety policy, keyboard mapping, and live MCP protocol
-tests against a spawned server (monitors, screenshots PNG+JPEG, overlay,
-emergency stop, batch, safe-mode refusal). Manual scripts (`e2e_*`,
-`demo_*`, `bench_shots.py`, `make_shots.py`) are utilities, not collected.
+`python -m pytest tests/ -q` runs unit and mocked regression tests without
+sending desktop input or capturing the screen. Live MCP protocol tests are
+skipped by default; opt in on an unlocked Windows desktop with
+`python -m pytest tests/test_mcp_protocol.py --run-desktop -q` (this captures
+screenshots and shows the overlay). Manual scripts (`e2e_*`, `demo_*`,
+`bench_shots.py`, `make_shots.py`) are utilities, not collected. Notepad E2E
+scripts save only into unique temporary directories and clean up the server
+process even on failure.
 
 ## Performance
 

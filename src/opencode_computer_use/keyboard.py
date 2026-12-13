@@ -9,13 +9,33 @@
 from __future__ import annotations
 
 import ctypes
-import time
+import math
 from ctypes import wintypes
 
 from .config import log
+from . import safety
 
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
+
+# HANDLEs and pointers must not use ctypes' default (32-bit int) return type.
+for _fn, _args, _result in (
+    (kernel32.GlobalAlloc, [wintypes.UINT, ctypes.c_size_t], ctypes.c_void_p),
+    (kernel32.GlobalLock, [ctypes.c_void_p], ctypes.c_void_p),
+    (kernel32.GlobalUnlock, [ctypes.c_void_p], wintypes.BOOL),
+    (kernel32.GlobalFree, [ctypes.c_void_p], ctypes.c_void_p),
+    (user32.OpenClipboard, [wintypes.HWND], wintypes.BOOL),
+    (user32.EmptyClipboard, [], wintypes.BOOL),
+    (user32.SetClipboardData, [wintypes.UINT, ctypes.c_void_p], ctypes.c_void_p),
+    (user32.CloseClipboard, [], wintypes.BOOL),
+    (user32.SendInput, [wintypes.UINT, ctypes.c_void_p, ctypes.c_int], wintypes.UINT),
+    (user32.VkKeyScanW, [wintypes.WCHAR], ctypes.c_short),
+):
+    _fn.argtypes = _args
+    _fn.restype = _result
+
+# Only successful server-generated downs are tracked (including UTF-16 units).
+_held_keys: dict[tuple[int, int, int], None] = {}
 
 INPUT_KEYBOARD = 1
 KEYEVENTF_EXTENDEDKEY = 0x0001
@@ -77,10 +97,29 @@ _MOD_VK = {"SHIFT": VK_SHIFT, "CTRL": VK_CONTROL, "CONTROL": VK_CONTROL,
 
 
 def _send_ki(vk: int, scan: int, flags: int) -> None:
-    inp = INPUT(type=INPUT_KEYBOARD,
-                ki=KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=None))
-    if user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)) != 1:
-        raise RuntimeError(f"SendInput keyboard failed err={ctypes.GetLastError()}")
+    with safety.dispatch_lock:
+        release = bool(flags & KEYEVENTF_KEYUP)
+        if not release:
+            safety.check_input_allowed("keyboard")
+        inp = INPUT(type=INPUT_KEYBOARD,
+                    ki=KEYBDINPUT(wVk=vk, wScan=scan, dwFlags=flags, time=0, dwExtraInfo=None))
+        if user32.SendInput(1, ctypes.byref(inp), ctypes.sizeof(INPUT)) != 1:
+            raise RuntimeError(f"SendInput keyboard failed err={ctypes.GetLastError()}")
+        key = (vk, scan, flags & ~KEYEVENTF_KEYUP)
+        if release:
+            _held_keys.pop(key, None)
+        else:
+            _held_keys[key] = None
+
+
+def release_all() -> None:
+    """Best-effort release of server-held keys, even after stop/policy denial."""
+    with safety.dispatch_lock:
+        for vk, scan, flags in reversed(list(_held_keys)):
+            try:
+                _send_ki(vk, scan, flags | KEYEVENTF_KEYUP)
+            except Exception as exc:
+                log.warning(f"Keyboard release failed: {exc}")
 
 
 def _vk_down(vk: int) -> None:
@@ -92,14 +131,12 @@ def _vk_up(vk: int) -> None:
 
 
 def _unicode_char(ch: str) -> None:
-    for unit in ch.encode("utf-16-le").decode("utf-16-le", errors="ignore"):
-        pass
     # Send UTF-16 code units (handles astral chars as surrogate pairs).
     buf = ch.encode("utf-16-le")
     for i in range(0, len(buf), 2):
         unit = int.from_bytes(buf[i:i + 2], "little")
         _send_ki(0, unit, KEYEVENTF_UNICODE)
-        time.sleep(0.001)
+        safety.wait(0.001, "keyboard")
         _send_ki(0, unit, KEYEVENTF_UNICODE | KEYEVENTF_KEYUP)
 
 
@@ -107,12 +144,13 @@ def normalize_key_name(key: str) -> str:
     return key.strip().upper().replace(" ", "").replace("_", "")
 
 
+@safety.input_action("keyboard")
 def press_key(key: str) -> None:
     name = normalize_key_name(key)
     # Single char without explicit mapping -> unicode type (layout-independent).
     if len(key) == 1 and name not in SPECIAL_KEYS:
         _unicode_char(key)
-        time.sleep(0.01)
+        safety.wait(0.01, "keyboard")
         log.info("Keyboard keypress (1 char)")
         return
     if name not in SPECIAL_KEYS:
@@ -120,11 +158,12 @@ def press_key(key: str) -> None:
                          "use computer_type for text")
     vk = SPECIAL_KEYS[name]
     _vk_down(vk)
-    time.sleep(0.03)
+    safety.wait(0.03, "keyboard")
     _vk_up(vk)
     log.info(f"Keyboard keypress {name}")
 
 
+@safety.input_action("keyboard")
 def key_down(key: str) -> None:
     name = normalize_key_name(key)
     if name not in SPECIAL_KEYS:
@@ -141,6 +180,7 @@ def key_up(key: str) -> None:
     log.info(f"Keyboard key up {name}")
 
 
+@safety.input_action("keyboard")
 def hotkey(*keys: str) -> None:
     if not keys:
         raise ValueError("hotkey requires at least one key")
@@ -157,24 +197,31 @@ def hotkey(*keys: str) -> None:
             # VK_0..VK_9 == ord('0')..ord('9') on any layout.
             vks.append(ord(orig.upper()))
         elif len(orig) == 1:
-            scan = user32.VkKeyScanW(ord(orig))
+            scan = user32.VkKeyScanW(orig)
             if scan == -1 or scan == 0xFFFF:
                 raise ValueError(f"cannot map hotkey char {orig!r} to virtual key")
+            for bit, modifier in ((1, VK_SHIFT), (2, VK_CONTROL), (4, VK_MENU)):
+                if (scan >> 8) & bit and modifier not in vks:
+                    vks.append(modifier)
             vks.append(scan & 0xFF)
         else:
             raise ValueError(f"unknown hotkey part {orig!r}")
     for vk in vks:
         _vk_down(vk)
-        time.sleep(0.02)
-    time.sleep(0.04)
+        safety.wait(0.02, "keyboard")
+    safety.wait(0.04, "keyboard")
     for vk in reversed(vks):
         _vk_up(vk)
-        time.sleep(0.02)
+        safety.wait(0.02, "keyboard")
     log.info(f"Keyboard hotkey {'+'.join(names)}")
 
 
+@safety.input_action("keyboard")
 def type_text(text: str, interval: float = 0.0, use_clipboard: bool | None = None) -> dict:
     """Type unicode text. Long text (>500 chars) or explicit flag -> clipboard paste."""
+    if not math.isfinite(interval) or not 0 <= interval <= 60:
+        raise ValueError("interval must be finite and between 0 and 60 seconds")
+    safety.check_input_allowed("keyboard")
     if not text:
         return {"typed": 0, "method": "none"}
     if use_clipboard is None:
@@ -184,31 +231,41 @@ def type_text(text: str, interval: float = 0.0, use_clipboard: bool | None = Non
         log.info(f"Keyboard type ({len(text)} chars via clipboard)")
         return {"typed": len(text), "method": "clipboard"}
     for ch in text:
-        if ch == "\n":
-            _vk_down(SPECIAL_KEYS["ENTER"]); time.sleep(0.02); _vk_up(SPECIAL_KEYS["ENTER"])
-        elif ch == "\t":
-            _vk_down(SPECIAL_KEYS["TAB"]); time.sleep(0.02); _vk_up(SPECIAL_KEYS["TAB"])
+        safety.check_input_allowed("keyboard")
+        if ch in ("\n", "\t"):
+            vk = SPECIAL_KEYS["ENTER" if ch == "\n" else "TAB"]
+            _vk_down(vk)
+            safety.wait(0.02, "keyboard")
+            _vk_up(vk)
         else:
             _unicode_char(ch)
         if interval > 0:
-            time.sleep(interval)
+            safety.wait(interval, "keyboard")
     log.info(f"Keyboard type ({len(text)} chars via unicode)")
     return {"typed": len(text), "method": "unicode"}
 
 
+@safety.input_action("keyboard")
 def _paste_via_clipboard(text: str) -> None:
+    safety.check_input_allowed("keyboard")
     data = text.encode("utf-16-le") + b"\x00\x00"
     hmem = kernel32.GlobalAlloc(GMEM_MOVEABLE, len(data))
     if not hmem:
         raise RuntimeError("GlobalAlloc failed")
-    ptr = kernel32.GlobalLock(hmem)
-    ctypes.memmove(ptr, data, len(data))
-    kernel32.GlobalUnlock(hmem)
     try:
+        ptr = kernel32.GlobalLock(hmem)
+        if not ptr:
+            raise RuntimeError("GlobalLock failed")
+        try:
+            ctypes.memmove(ptr, data, len(data))
+        finally:
+            kernel32.GlobalUnlock(hmem)
+        safety.check_input_allowed("keyboard")
         if not user32.OpenClipboard(None):
             raise RuntimeError("OpenClipboard failed")
         try:
-            user32.EmptyClipboard()
+            if not user32.EmptyClipboard():
+                raise RuntimeError("EmptyClipboard failed")
             if not user32.SetClipboardData(CF_UNICODETEXT, hmem):
                 raise RuntimeError("SetClipboardData failed")
             hmem = None  # ownership transferred to system
@@ -217,12 +274,6 @@ def _paste_via_clipboard(text: str) -> None:
     finally:
         if hmem:
             kernel32.GlobalFree(hmem)
-    time.sleep(0.1)
-    # Ctrl+V
-    _vk_down(VK_CONTROL)
-    time.sleep(0.03)
-    vk_v = user32.VkKeyScanW(ord("v")) & 0xFF
-    _vk_down(vk_v); time.sleep(0.03); _vk_up(vk_v)
-    time.sleep(0.03)
-    _vk_up(VK_CONTROL)
-    time.sleep(0.2)
+    safety.wait(0.1, "keyboard")
+    hotkey("CTRL", "V")
+    safety.wait(0.2, "keyboard")

@@ -1,13 +1,7 @@
 import json
-import subprocess
-import sys
 import threading
 
-p = subprocess.Popen(
-    [sys.executable, "-u", "-m", "opencode_computer_use"],
-    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    cwd=r"C:\Users\NoName\Desktop\opencode-mcp",
-    text=True, bufsize=1, encoding="utf-8")
+from _e2e_support import mcp_server
 
 
 def send(obj):
@@ -43,17 +37,17 @@ def call(i, name, args):
     return txt
 
 
-send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
-      "params": {"protocolVersion": "2024-11-05", "capabilities": {},
-                 "clientInfo": {"name": "t", "version": "1"}}})
-read_one()
-send({"jsonrpc": "2.0", "method": "notifications/initialized"})
-send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
-names = [t["name"] for t in read_one()["result"]["tools"]]
-print("tools:", len(names), "overlay_show" in names, "overlay_hide" in names, flush=True)
-assert len(names) == 35
-call(3, "computer_overlay_show", {"text": "MCP banner test"})
-call(4, "computer_mouse_position", {})
-call(5, "computer_overlay_hide", {})
-p.kill()
+with mcp_server() as p:
+    send({"jsonrpc": "2.0", "id": 1, "method": "initialize",
+          "params": {"protocolVersion": "2024-11-05", "capabilities": {},
+                     "clientInfo": {"name": "t", "version": "1"}}})
+    read_one()
+    send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+    send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+    names = [t["name"] for t in read_one()["result"]["tools"]]
+    print("tools:", len(names), "overlay_show" in names, "overlay_hide" in names, flush=True)
+    assert len(names) == 35
+    call(3, "computer_overlay_show", {"text": "MCP banner test"})
+    call(4, "computer_mouse_position", {})
+    call(5, "computer_overlay_hide", {})
 print("OVERLAY MCP: PASS", flush=True)
