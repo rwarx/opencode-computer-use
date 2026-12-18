@@ -96,9 +96,11 @@ En `opencode.json` (ver `opencode.json.example`):
 
 Reinicia OpenCode → aparecen las herramientas `computer_*`.
 
-## Herramientas (36)
+## Herramientas (37)
 
-Pantalla: `computer_screenshot`, `computer_list_monitors`.
+Pantalla: `computer_screenshot`, `computer_screenshot_annotated`, `computer_screen_digest`, `computer_list_monitors`.
+
+`computer_screen_digest` — modo económico sin imagen: una captura → texto compacto de UIA, OCR y colores de Pillow con coordenadas y avisos; ver «Economy mode» en README.md.
 Ratón: `computer_mouse_move/click/double_click/down/up/drag/scroll/position`.
 Teclado: `computer_type/key/hotkey/key_down/key_up`.
 Ventanas: `computer_list_windows/get_active_window/focus_window/minimize_window/maximize_window/restore_window`.

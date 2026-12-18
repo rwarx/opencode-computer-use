@@ -19,6 +19,10 @@ No cloud services. No shell execution. GUI control only.
 
 - `computer_screenshot` — per-monitor / all-monitors / region, downscaled with
   coordinate-scale reporting, returned as MCP **image content**
+- `computer_screen_digest` — **economy / low-token mode**: one capture turned
+  into compact text locally (UIA controls + OCR text + Pillow colors, deduped)
+  with virtual-desktop coordinates, quality and warnings; no image in chat;
+  falls back to `computer_screenshot` for the same region when text is not enough
 - 8 mouse tools: move, click, double-click, down, up, drag, scroll, position
   (`left|right|middle`), DPI-correct via `SendInput VIRTUALDESK|ABSOLUTE`
 - 5 keyboard tools: type (Unicode: Latin + Cyrillic), key, hotkey, key down/up;
@@ -52,6 +56,7 @@ OpenCode ── MCP/stdio ──► Computer Use MCP Server (server.py)
                               ├── windows_mgr.py  EnumWindows/focus/show
                               ├── ocr.py          RapidOCR (optional)
                               ├── uia.py          UIAutomationCore via comtypes (optional)
+                              ├── digest.py       economy-mode screen digest (UIA+OCR+colors → text)
                               ├── coords.py       CoordinateMapper (single source of truth)
                               ├── safety.py       policy + emergency stop + risk gate
                               └── config.py       env settings + stderr logging
@@ -102,10 +107,10 @@ Add to `opencode.json` (see `opencode.json.example`):
 Then: restart OpenCode → `computer_*` tools appear. Verify with
 “list my monitors” → `computer_list_monitors`.
 
-## Available tools (36)
+## Available tools (37)
 
 Screen/monitors: `computer_screenshot`, `computer_screenshot_annotated`,
-`computer_list_monitors`.
+`computer_screen_digest`, `computer_list_monitors`.
 Mouse: `computer_mouse_move/click/double_click/down/up/drag/scroll/position`.
 Keyboard: `computer_type/key/hotkey/key_down/key_up`.
 Windows: `computer_list_windows/get_active_window/focus_window/minimize_window/maximize_window/restore_window`.
@@ -144,6 +149,44 @@ Batch:
   {"type": "wait", "seconds": 1.0}
 ], "screenshot_after": true }
 ```
+
+### Economy mode: `computer_screen_digest`
+
+Screenshots are the default way to see the screen — they are rich but costly in
+tokens. When the user asks to **save tokens**, enables "economy mode", or only
+needs controls and labels ("what buttons are here / where do I click"), call
+`computer_screen_digest` first:
+
+```json
+{ "monitor": 0, "region": { "x": 0, "y": 0, "w": 900, "h": 600 },
+  "max_elements": 40, "max_text_blocks": 60, "max_chars": 6000 }
+```
+
+It takes **one** capture locally and returns **text only** (no image):
+
+```text
+SCREEN DIGEST mode=economy viewport=(-90,60,60,50) image=60x50 scale=1.0000 monitor=0 monitor_origin=(-100,50) region=(10,10,60,50) coords=virtual-desktop-px
+sources: ui=ok(1/1) ocr=ok(1/1,dedup=1) colors=ok
+quality=high warnings=0
+UI (1):
+U1 Button "Save" x=-90 y=60 w=30 h=20 center=(-75,70) enabled bg=#2563EB fg=#FFFFFF contrast=5.17
+TEXT (1):
+T1 x=-55 y=70 w=20 h=8 center=(-45,74) conf=0.90 "Filename" bg=#FFFFFF
+NEXT: text-only digest. For visual detail or unclear items call computer_screenshot(monitor=0, region={x:10,y:10,w:60,h:50}).
+```
+
+- **Sources**: UIA gives exact control rects/states (`UI`), OCR gives text blocks
+  (`TEXT`), Pillow adds dominant `bg`/`fg`/`border` and contrast per kept item.
+  UIA and OCR are optional — if a source is missing you get a `WARNING`, a lower
+  `quality` (`high` / `medium` / `low` / `degraded`), and the rest still works.
+- **Dedup and budget**: nested UIA duplicates and OCR blocks already covered by
+  UIA are dropped; `max_elements`, `max_text_blocks` and `max_chars`
+  (400..20000) cap output, and any truncation is reported in `warnings`.
+- **Coordinates** are virtual-desktop pixels (`center=(cx,cy)` is click-ready);
+  `region` is monitor-local like `computer_screenshot`.
+- **Escalation**: read-only tool, never sends input. If the digest is unclear or
+  `quality`/`warnings` say so (icons, charts, layout, missing OCR/UIA), take the
+  region from the header/`NEXT` line and call `computer_screenshot` for it.
 
 ## Multi-monitor & DPI
 

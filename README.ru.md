@@ -99,9 +99,11 @@ pip install -e ".[all]"    # всё сразу
 Перезапустите OpenCode → появятся `computer_*` инструменты. Проверка:
 «покажи мониторы» → `computer_list_monitors`.
 
-## Инструменты (36)
+## Инструменты (37)
 
-Экран/мониторы: `computer_screenshot`, `computer_list_monitors`.
+Экран/мониторы: `computer_screenshot`, `computer_screenshot_annotated`, `computer_screen_digest`, `computer_list_monitors`.
+
+`computer_screen_digest` — экономичный режим без изображения: один захват → компактный текст из UIA, OCR и Pillow-цветов с координатами и предупреждениями; подробнее — в разделе «Economy mode» файла README.md.
 Мышь: `computer_mouse_move/click/double_click/down/up/drag/scroll/position`.
 Клавиатура: `computer_type/key/hotkey/key_down/key_up`.
 Окна: `computer_list_windows/get_active_window/focus_window/minimize_window/maximize_window/restore_window`.

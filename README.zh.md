@@ -95,9 +95,11 @@ Windows：需要**活动的桌面会话**（未锁屏）。不需要管理员权
 
 重启 OpenCode → 出现 `computer_*` 工具。
 
-## 工具（36 个）
+## 工具（37 个）
 
-屏幕：`computer_screenshot`、`computer_list_monitors`。
+屏幕：`computer_screenshot`、`computer_screenshot_annotated`、`computer_screen_digest`、`computer_list_monitors`。
+
+`computer_screen_digest` — 经济模式（不返回图像）：一次截图 → 由 UIA、OCR 和 Pillow 颜色生成的紧凑文本，含坐标和警告；详见 README.md 的 “Economy mode” 一节。
 鼠标：`computer_mouse_move/click/double_click/down/up/drag/scroll/position`。
 键盘：`computer_type/key/hotkey/key_down/key_up`。
 窗口：`computer_list_windows/get_active_window/focus_window/minimize_window/maximize_window/restore_window`。

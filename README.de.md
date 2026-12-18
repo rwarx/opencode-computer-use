@@ -96,9 +96,11 @@ In `opencode.json` (siehe `opencode.json.example`):
 
 OpenCode neu starten → `computer_*`-Tools erscheinen.
 
-## Tools (36)
+## Tools (37)
 
-Screen: `computer_screenshot`, `computer_list_monitors`.
+Screen: `computer_screenshot`, `computer_screenshot_annotated`, `computer_screen_digest`, `computer_list_monitors`.
+
+`computer_screen_digest` — Sparmodus ohne Bild: ein Capture → kompakter Text aus UIA, OCR und Pillow-Farben mit Koordinaten und Warnungen; siehe „Economy mode“ in README.md.
 Maus: `computer_mouse_move/click/double_click/down/up/drag/scroll/position`.
 Tastatur: `computer_type/key/hotkey/key_down/key_up`.
 Fenster: `computer_list_windows/get_active_window/focus_window/minimize_window/maximize_window/restore_window`.

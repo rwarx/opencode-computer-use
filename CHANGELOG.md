@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased — new feature
+
+- New read-only tool `computer_screen_digest` (economy / low-token mode, 37 tools
+  total): one local capture turned into compact text — UIA controls (exact rects,
+  enabled/disabled), OCR text blocks, Pillow dominant bg/fg/border colors and
+  contrast — deduplicated, budgeted by `max_elements` / `max_text_blocks` /
+  `max_chars`, with `sources`, `quality`, `warnings`, virtual-desktop px
+  coordinates and an escalation hint to `computer_screenshot` for the same
+  region. UIA/OCR stay optional and degrade with explicit warnings; existing
+  tools and their defaults are unchanged.
+- Docs: economy-mode section in README, tool count/architecture updated.
+- Tests: `tests/test_screen_digest.py` (synthetic PNG, mocked UIA/OCR, no desktop).
+
 ## Unreleased — bug fixes
 
 - Fix OCR text clicks with `monitor="all"` and screenshot coordinate guidance

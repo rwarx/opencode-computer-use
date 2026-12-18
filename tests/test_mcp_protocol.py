@@ -76,7 +76,7 @@ def client():
         c.send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         c.send({"jsonrpc": "2.0", "id": -1, "method": "tools/list", "params": {}})
         tools = c.read()["result"]["tools"]
-        assert len(tools) == 36, [t["name"] for t in tools]
+        assert len(tools) == 37, [t["name"] for t in tools]
         yield c
     finally:
         c.close()

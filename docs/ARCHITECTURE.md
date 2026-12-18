@@ -6,8 +6,9 @@
 OpenCode (LLM + built-in tools)
    │  MCP / stdio (JSON-RPC, newline-delimited)
    ▼
-opencode_computer_use.server (MCPServer, 35 tools, never raises)
+opencode_computer_use.server (MCPServer, 37 tools, never raises)
    ├── capture.py      mss screenshots: monitor / all / region, PNG, scale report
+   ├── digest.py       economy-mode screen digest (UIA + OCR + Pillow colors -> compact text)
    ├── mouse.py        SendInput MOUSEEVENTF_VIRTUALDESK|ABSOLUTE (DPI-correct)
    ├── keyboard.py     SendInput KEYEVENTF_UNICODE + clipboard fallback
    ├── monitors.py     EnumDisplayMonitors + GetDpiForMonitor, per-monitor-V2 aware

@@ -10,7 +10,7 @@ import functools
 import time
 
 from mcp.server.mcpserver import MCPServer
-from mcp.types import ImageContent, TextContent
+from mcp.types import ImageContent, TextContent, ToolAnnotations
 
 from . import capture as _cap
 from . import keyboard as _kbd
@@ -513,6 +513,54 @@ def computer_screenshot_annotated(monitor: int | str = 0, hwnd: int | None = Non
                              f"{table}\n{_active_ctx()}"),
             ImageContent(type="image", data=base64.b64encode(png).decode(),
                          mimeType="image/png")]
+
+
+@server.tool(annotations=ToolAnnotations(
+    readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
+@safe
+def computer_screen_digest(monitor: int | str = 0, region: dict | list | None = None,
+                           hwnd: int | None = None, include_ui: bool = True,
+                           include_ocr: bool = True, include_colors: bool = True,
+                           max_elements: int = 40, max_text_blocks: int = 60,
+                           max_chars: int = 6000) -> str:
+    """ECONOMY MODE (read-only, text only, no image): one capture -> compact
+    screen digest built locally from UIA controls, OCR text and Pillow colors.
+    Prefer this instead of computer_screenshot when the user asks to save
+    tokens / "economy mode", or when a text view of controls and labels is
+    enough; the default way to look at the screen is still computer_screenshot.
+
+    Use it first for routine "what is on screen / where do I click" checks:
+    disabled buttons and inputs keep their exact rects and states, duplicates
+    between UIA and OCR are removed, and each element gets virtual-desktop px
+    coordinates ready for click/type tools (center=(cx,cy)), plus dominant
+    bg/fg/border colors and contrast when available. Output is budgeted by
+    max_chars (400..20000) and always reports sources, quality and warnings.
+    UIA and OCR are optional: if one is missing you get a warning and the
+    remaining sources still work.
+
+    monitor: id or 'all'; region: {x,y,w,h} in monitor-local px (single monitor).
+    hwnd: window for UIA (default: foreground window). If the digest is
+    unclear, low quality, lacks icons/layout, or warnings say a source is
+    unavailable, call computer_screenshot(monitor=..., region={...}) for the
+    viewport/region shown in the header (the NEXT line includes it)."""
+    from . import digest as _digest
+    mons, is_all = _resolve_capture_monitor(monitor)
+    if is_all and region is not None:
+        raise ValueError("region requires a single monitor, not monitor='all'")
+    rg = _parse_region(region, mons[0])
+    if is_all:
+        cap = _cap.capture_all(mons, scale=1.0)
+    else:
+        cap = _cap.capture_monitor(mons[0], scale=1.0, region=rg)
+    if hwnd in (0, "0", ""):
+        hwnd = None
+    target_hwnd = int(hwnd) if hwnd else None
+    log.info(f"Screen digest monitor={monitor} region={rg} {cap.width}x{cap.height}")
+    return _digest.build_digest(
+        cap, hwnd=target_hwnd, include_ui=bool(include_ui),
+        include_ocr=bool(include_ocr), include_colors=bool(include_colors),
+        max_elements=max_elements, max_text_blocks=max_text_blocks,
+        max_chars=max_chars)
 
 
 @server.tool()
